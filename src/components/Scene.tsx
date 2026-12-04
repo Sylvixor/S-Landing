@@ -5,23 +5,17 @@ import { UI } from './UI';
 import { setupEventHandlers } from '../events';
 import { sound } from '../sound';
 
+// The screen keeps the same proportions on every display: a black margin around it (room for
+// the mouse tilt), and a maximum size so big monitors show it about as large as a laptop does.
+const MARGIN = 0.04; // of the smaller viewport side, on every edge
+const MAX_WIDTH = 1728; // CSS px, a 16" MacBook Pro's full width
+
 const calculateDimensions = () => {
-  const windowAspect = window.innerWidth / window.innerHeight;
-  const targetAspect = 16 / 9;
-
-  let width, height;
-
-  if (windowAspect > targetAspect) {
-    // Window is wider than 16:9, so fit to height
-    height = window.innerHeight;
-    width = height * targetAspect;
-  } else {
-    // Window is taller than 16:9, so fit to width
-    width = window.innerWidth;
-    height = width / targetAspect;
-  }
-
-  return { width, height };
+  const margin = Math.min(window.innerWidth, window.innerHeight) * MARGIN * 2;
+  const availWidth = Math.min(window.innerWidth - margin, MAX_WIDTH);
+  const availHeight = window.innerHeight - margin;
+  const width = Math.min(availWidth, (availHeight * 16) / 9);
+  return { width, height: (width * 9) / 16 };
 };
 
 // Center the canvas element within the viewport
@@ -37,17 +31,13 @@ const updateCanvasPosition = (canvas: HTMLElement) => {
   canvas.style.height = `${height}px`;
 };
 
-// The CRT effects (3px scanlines and phosphor mask, per-pixel grain, the 1920x1080 text texture)
-// are tuned for a render about this many pixels tall, as on a 14" MacBook Pro.
-const TARGET_RENDER_HEIGHT = 900;
-
-// Render near TARGET_RENDER_HEIGHT and let the browser upscale by a whole number. Uneven
-// upscales (125%/150% display scaling) and native 4K renders change how the effects look.
-// shortcut: assumes the browser upscales the canvas smoothly; set image-rendering if that changes.
-const pixelRatioFor = (cssHeight: number) => {
+// The CRT effects work in render pixels (3px scanlines and mask, per-pixel grain). Keep a render
+// pixel about one CSS pixel, the same physical size everywhere, and never let the browser stretch
+// the canvas by an uneven amount: 2x displays render at CSS resolution and are stretched 2x;
+// 125%/150% displays render at native resolution with no stretch.
+const pixelRatio = () => {
   const dpr = window.devicePixelRatio || 1;
-  const upscale = Math.max(1, Math.round((cssHeight * dpr) / TARGET_RENDER_HEIGHT));
-  return dpr / upscale;
+  return dpr / Math.max(1, Math.floor(dpr));
 };
 
 const VIDEO_TIMEOUT = 6; // seconds; show the links even if the video is slow or fails
@@ -69,7 +59,7 @@ const Scene: React.FC = () => {
 
     // Calculate initial render dimensions
     const { width: renderWidth, height: renderHeight } = calculateDimensions();
-    renderer.setPixelRatio(pixelRatioFor(renderHeight));
+    renderer.setPixelRatio(pixelRatio());
     renderer.setSize(renderWidth, renderHeight);
 
     // Attach renderer canvas to the DOM
@@ -118,8 +108,11 @@ const Scene: React.FC = () => {
     const ui = new UI();
     const effects = createEffects(videoTexture, ui) as THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
     const material = effects.material;
-    // Shader effects work in pixels of the drawing buffer
-    const syncResolution = () => renderer.getDrawingBufferSize(material.uniforms.u_resolution.value);
+    // Shader effects and the UI canvas work in pixels of the drawing buffer
+    const syncResolution = () => {
+      const buffer = renderer.getDrawingBufferSize(material.uniforms.u_resolution.value);
+      ui.setResolution(buffer.x, buffer.y);
+    };
     syncResolution();
     scene.add(effects);
 
@@ -132,7 +125,7 @@ const Scene: React.FC = () => {
     const handleResize = () => {
       const { width, height } = calculateDimensions();
       // Pixel ratio can change when the window moves to another monitor
-      renderer.setPixelRatio(pixelRatioFor(height));
+      renderer.setPixelRatio(pixelRatio());
       renderer.setSize(width, height);
       syncResolution();
       updateCanvasPosition(renderer.domElement);

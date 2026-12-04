@@ -3,6 +3,10 @@ import { buttons, headline } from '../config';
 
 export type ButtonRect = { x: number; y: number; w: number; h: number };
 
+// Layout is in a fixed 1920x1080 space; the canvas itself matches the render resolution.
+const W = 1920;
+const H = 1080;
+
 const CPS = 35; // main typewriter speed, characters per second
 // Boot: terminal lines, each typed, then dot leaders run out to an aligned status column.
 const BOOT_START = 0.6; // seconds; after the power-on line opens
@@ -53,9 +57,8 @@ export class UI {
     this.canvas = document.createElement('canvas');
     this.ctx = this.canvas.getContext('2d')!;
 
-    // Set high resolution for crisp text rendering
-    this.canvas.width = 1920;
-    this.canvas.height = 1080;
+    this.canvas.width = W;
+    this.canvas.height = H;
 
     // Create Three.js texture from canvas
     this.texture = new THREE.CanvasTexture(this.canvas);
@@ -64,6 +67,16 @@ export class UI {
     this.texture.minFilter = THREE.NearestFilter;
     this.texture.magFilter = THREE.NearestFilter;
     this.texture.generateMipmaps = false;
+  }
+
+  // Match the canvas to the render resolution so text is drawn 1:1, crisp at any screen size.
+  public setResolution(width: number, height: number) {
+    if (this.canvas.width === width && this.canvas.height === height) return;
+    this.canvas.width = width;
+    this.canvas.height = height;
+    this.ctx.setTransform(width / W, 0, 0, height / H, 0, 0);
+    this.texture.dispose(); // GPU storage is sized once per upload; reallocate at the new size
+    this.lastKey = ''; // force a redraw
   }
 
   // Advance the boot/typewriter timeline. Redraws only when something visible changed.
@@ -76,7 +89,7 @@ export class UI {
 
     if (this.phase === 'boot') {
       // Boot animates every frame (typing, leaders, spinner); it only lasts a couple of seconds
-      this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+      this.ctx.clearRect(0, 0, W, H);
       this.drawBoot(t, progress, signalOk);
       this.texture.needsUpdate = true;
       return true;
@@ -90,7 +103,7 @@ export class UI {
     if (key === this.lastKey) return false;
     this.lastKey = key;
 
-    this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+    this.ctx.clearRect(0, 0, W, H);
     this.drawMain(mainChars, cursorOn, hovers, creditAlpha);
     this.texture.needsUpdate = true;
     return true;
@@ -277,8 +290,8 @@ export class UI {
     this.textLevel = creditAlpha * creditAlpha * (3 - 2 * creditAlpha); // smoothstep ease
     this.setOutlinedText("bold 45px 'Courier New', Courier, monospace");
     const creditText = 'syl.os v1.0';
-    const creditX = this.canvas.width - this.ctx.measureText(creditText).width - 60;
-    this.drawOutlined(creditText, creditX, this.canvas.height - 85, 0);
+    const creditX = W - this.ctx.measureText(creditText).width - 60;
+    this.drawOutlined(creditText, creditX, H - 85, 0);
     this.textLevel = 1;
   }
 }
