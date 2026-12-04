@@ -37,6 +37,19 @@ const updateCanvasPosition = (canvas: HTMLElement) => {
   canvas.style.height = `${height}px`;
 };
 
+// The CRT effects (3px scanlines and phosphor mask, per-pixel grain, the 1920x1080 text texture)
+// are tuned for a render about this many pixels tall, as on a 14" MacBook Pro.
+const TARGET_RENDER_HEIGHT = 900;
+
+// Render near TARGET_RENDER_HEIGHT and let the browser upscale by a whole number. Uneven
+// upscales (125%/150% display scaling) and native 4K renders change how the effects look.
+// shortcut: assumes the browser upscales the canvas smoothly; set image-rendering if that changes.
+const pixelRatioFor = (cssHeight: number) => {
+  const dpr = window.devicePixelRatio || 1;
+  const upscale = Math.max(1, Math.round((cssHeight * dpr) / TARGET_RENDER_HEIGHT));
+  return dpr / upscale;
+};
+
 const VIDEO_TIMEOUT = 6; // seconds; show the links even if the video is slow or fails
 
 // Main Scene Component
@@ -56,6 +69,7 @@ const Scene: React.FC = () => {
 
     // Calculate initial render dimensions
     const { width: renderWidth, height: renderHeight } = calculateDimensions();
+    renderer.setPixelRatio(pixelRatioFor(renderHeight));
     renderer.setSize(renderWidth, renderHeight);
 
     // Attach renderer canvas to the DOM
@@ -104,7 +118,9 @@ const Scene: React.FC = () => {
     const ui = new UI();
     const effects = createEffects(videoTexture, ui) as THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
     const material = effects.material;
-    material.uniforms.u_resolution.value.set(renderWidth, renderHeight);
+    // Shader effects work in pixels of the drawing buffer
+    const syncResolution = () => renderer.getDrawingBufferSize(material.uniforms.u_resolution.value);
+    syncResolution();
     scene.add(effects);
 
     // Setup event handlers for user interactions
@@ -115,8 +131,10 @@ const Scene: React.FC = () => {
     // Window Resize Handler
     const handleResize = () => {
       const { width, height } = calculateDimensions();
+      // Pixel ratio can change when the window moves to another monitor
+      renderer.setPixelRatio(pixelRatioFor(height));
       renderer.setSize(width, height);
-      material.uniforms.u_resolution.value.set(width, height);
+      syncResolution();
       updateCanvasPosition(renderer.domElement);
     };
 

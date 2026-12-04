@@ -18,7 +18,7 @@ export const crtPostGLSL = `
     // Scanlines follow the curved screen (3px period avoids pixel-grid moire)
     col *= 0.88 + 0.12 * sin(uv.y * res.y * 2.0944);
 
-    // RGB phosphor mask, aligned to real pixels
+    // RGB phosphor mask, aligned to render pixels
     float m = mod(gl_FragCoord.x, 3.0);
     vec3 mask = m < 1.0 ? vec3(1.0, 0.8, 0.8) : m < 2.0 ? vec3(0.8, 1.0, 0.8) : vec3(0.8, 0.8, 1.0);
     col *= mix(vec3(1.0), mask, 0.3) * 1.15; // boost offsets mask + scanline darkening
@@ -54,7 +54,7 @@ export function createEffects(videoTexture: THREE.VideoTexture, ui: UI): THREE.M
 
       // Display properties
       u_aspect: { value: 16 / 9 },
-      u_resolution: { value: new THREE.Vector2(1920, 1080) },
+      u_resolution: { value: new THREE.Vector2(1920, 1080) }, // drawing buffer size, set by Scene.tsx
 
       // Visual effect controls
       u_distortionAmount: { value: 0.06 },
