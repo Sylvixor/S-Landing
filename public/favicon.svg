@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <radialGradient id="screen" cx="50%" cy="42%" r="65%">
+      <stop offset="0" stop-color="#1c3046"/>
+      <stop offset="1" stop-color="#05080d"/>
+    </radialGradient>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="1.5" result="blur"/>
+      <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <!-- CRT monitor: bezel, curved screen, stand -->
+  <rect x="2" y="3" width="60" height="50" rx="11" fill="#2b2d33" stroke="#8d929c" stroke-width="2"/>
+  <rect x="8" y="9" width="48" height="38" rx="9" fill="url(#screen)"/>
+  <g filter="url(#glow)" fill="#a8d8ff">
+    <text x="15" y="39" font-family="Courier New, monospace" font-weight="bold" font-size="30">S</text>
+    <rect x="35" y="35" width="13" height="4"/>
+  </g>
+  <rect x="22" y="55" width="20" height="6" rx="2" fill="#8d929c"/>
+</svg>

@@ -1,15 +1,16 @@
-import React, { useRef, useEffect } from 'react';
+import React, { useRef, useEffect, useState } from 'react';
 import * as THREE from 'three';
 import { createEffects } from './Effects';
 import { UI } from './UI';
 import { setupEventHandlers } from '../events';
+import { sound } from '../sound';
 
 const calculateDimensions = () => {
   const windowAspect = window.innerWidth / window.innerHeight;
   const targetAspect = 16 / 9;
-  
+
   let width, height;
-  
+
   if (windowAspect > targetAspect) {
     // Window is wider than 16:9, so fit to height
     height = window.innerHeight;
@@ -19,14 +20,14 @@ const calculateDimensions = () => {
     width = window.innerWidth;
     height = width / targetAspect;
   }
-  
+
   return { width, height };
 };
 
 // Center the canvas element within the viewport
 const updateCanvasPosition = (canvas: HTMLElement) => {
   const { width, height } = calculateDimensions();
-  
+
   // Apply centering styles
   canvas.style.position = 'absolute';
   canvas.style.left = '50%';
@@ -36,24 +37,29 @@ const updateCanvasPosition = (canvas: HTMLElement) => {
   canvas.style.height = `${height}px`;
 };
 
+const VIDEO_TIMEOUT = 6; // seconds; show the links even if the video is slow or fails
+
 // Main Scene Component
 const Scene: React.FC = () => {
   // Reference to the DOM element that will contain the Three.js canvas
   const mountRef = useRef<HTMLDivElement>(null);
+  const [soundOn, setSoundOn] = useState(false);
 
   useEffect(() => {
     // Early return if mount point is not available
     if (!mountRef.current) return;
+    const mount = mountRef.current;
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
     // Initialize Three.js WebGL renderer with antialiasing and transparency
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
 
     // Calculate initial render dimensions
-    let { width: renderWidth, height: renderHeight } = calculateDimensions();
+    const { width: renderWidth, height: renderHeight } = calculateDimensions();
     renderer.setSize(renderWidth, renderHeight);
-    
+
     // Attach renderer canvas to the DOM
-    mountRef.current.appendChild(renderer.domElement);
+    mount.appendChild(renderer.domElement);
 
     // Video setup
     const video = document.createElement('video');
@@ -70,13 +76,18 @@ const Scene: React.FC = () => {
       video.play().catch(err => console.warn('Video playback failed:', err));
     };
 
-    // Handle video ready state
+    let videoReady = false;
     video.oncanplaythrough = () => {
+      videoReady = true;
       playVideo();
-      const loadingOverlay = document.getElementById('loading-overlay');
-      if (loadingOverlay) {
-        loadingOverlay.classList.add('hidden');
-      }
+    };
+    video.onerror = () => console.warn('Background video failed to load');
+
+    // Fraction of the video buffered, for the boot load bar
+    const loadProgress = () => {
+      if (videoReady) return 1;
+      if (!video.duration || !video.buffered.length) return 0;
+      return video.buffered.end(video.buffered.length - 1) / video.duration;
     };
 
     // Create Three.js video texture
@@ -88,33 +99,24 @@ const Scene: React.FC = () => {
     // Scene Setup
     const scene = new THREE.Scene();
     const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-    
+
     // Initialize UI system and effects
     const ui = new UI();
-    const effects = createEffects(videoTexture, ui);
+    const effects = createEffects(videoTexture, ui) as THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
+    const material = effects.material;
+    material.uniforms.u_resolution.value.set(renderWidth, renderHeight);
     scene.add(effects);
 
     // Setup event handlers for user interactions
-    const { cleanup, updateHoverProgress } = setupEventHandlers(renderer, ui);
+    const events = setupEventHandlers(renderer, ui, material, reducedMotion);
 
     updateCanvasPosition(renderer.domElement);
 
     // Window Resize Handler
     const handleResize = () => {
       const { width, height } = calculateDimensions();
-      renderWidth = width;
-      renderHeight = height;
-      
-      // Update renderer size
       renderer.setSize(width, height);
-      
-      // Update shader uniforms with new dimensions
-      const material = (effects as THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>).material;
-      if (material) {
-        material.uniforms.u_aspect.value = 16 / 9; // Always maintain 16:9 for shader
-        material.uniforms.u_resolution.value.set(renderWidth, renderHeight);
-      }
-      
+      material.uniforms.u_resolution.value.set(width, height);
       updateCanvasPosition(renderer.domElement);
     };
 
@@ -123,53 +125,66 @@ const Scene: React.FC = () => {
 
     // Initialize Three.js clock for animation timing
     const clock = new THREE.Clock();
+    let frameId = 0;
 
     // Animation Loop
+    let lastPhase = ui.phase;
     const animate = () => {
-      console.log('Animation loop running...');
-      
-      // Get elapsed time for shader animations
-      const elapsedTime = clock.getElapsedTime();
-      
-      // Update shader time uniform
-      const material = (effects as THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>).material;
-      if (material) {
-        material.uniforms.u_time.value = elapsedTime;
-      }
+      const t = clock.getElapsedTime();
+      const u = material.uniforms;
+      u.u_time.value = t;
+
+      // Boot: power-on line, then the video fades in once the boot screen finishes loading.
+      u.u_power.value = reducedMotion ? 1 : Math.min(t / 0.5, 1);
+      u.u_videoFade.value = ui.lockedAt === null ? 0 : reducedMotion ? 1 : Math.min((t - ui.lockedAt) / 0.6, 1);
 
       // Attempt to resume video playback if it gets paused
-      if (video.paused) {
-        playVideo();
+      if (videoReady && video.paused) playVideo();
+
+      const hovers = events.update();
+      const timedOut = t > VIDEO_TIMEOUT;
+      ui.update(t, timedOut ? 1 : loadProgress(), videoReady || timedOut, hovers, reducedMotion);
+
+      // Glitch cut from the boot screen to the main screen
+      if (ui.phase !== lastPhase) {
+        lastPhase = ui.phase;
+        if (!reducedMotion) u.u_glitch.value = 0.4; // subtle cut into the main screen
+        sound.blip(220, 0.25, 0.06);
       }
 
-      // Update UI hover animations and mark texture for update if needed
-      if (updateHoverProgress()) {
-        material.uniforms.u_combinedTexture.value.needsUpdate = true;
-      }
-      
       renderer.render(scene, camera);
-      
-      requestAnimationFrame(animate);
+      frameId = requestAnimationFrame(animate);
     };
 
     animate();
 
     // Cleanup Function
     return () => {
+      cancelAnimationFrame(frameId);
       window.removeEventListener('resize', handleResize);
-      
-      if (mountRef.current) {
-        mountRef.current.removeChild(renderer.domElement);
-      }
-      
+      mount.removeChild(renderer.domElement);
+
+      video.pause();
+      video.removeAttribute('src');
+      video.load();
       videoTexture.dispose();
+      ui.texture.dispose();
+      material.dispose();
+      effects.geometry.dispose();
       renderer.dispose();
-      
-      cleanup();
+
+      events.cleanup();
     };
   }, []);
 
-  return <div ref={mountRef} />;
+  return (
+    <>
+      <div ref={mountRef} />
+      <button className="sound-toggle" onClick={() => setSoundOn(sound.toggle())} aria-pressed={soundOn}>
+        [ sound: {soundOn ? 'on' : 'off'} ]
+      </button>
+    </>
+  );
 };
 
 export default Scene;

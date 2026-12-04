@@ -1,21 +1,78 @@
 import * as THREE from 'three';
 import { UI } from './UI';
 
+// Shared CRT post-process, used by the desktop and mobile shaders.
+// uv: 0..1 screen-space texture coords, res: render size in px, power: 0..1 power-on progress.
+export const crtPostGLSL = `
+  float crtHash(vec2 p) {
+    return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
+  }
+
+  vec3 crtPost(vec3 col, vec2 uv, vec2 res, float time, float power) {
+    // Rolling VHS tracking bar drifting down the screen
+    float barY = 1.0 - fract(time * 0.08);
+    float bar = exp(-pow((uv.y - barY) * 30.0, 2.0));
+    col += bar * 0.05;
+    col *= 1.0 - bar * 0.15 * step(0.5, crtHash(vec2(floor(uv.y * 200.0), floor(time * 30.0))));
+
+    // Scanlines follow the curved screen (3px period avoids pixel-grid moire)
+    col *= 0.88 + 0.12 * sin(uv.y * res.y * 2.0944);
+
+    // RGB phosphor mask, aligned to real pixels
+    float m = mod(gl_FragCoord.x, 3.0);
+    vec3 mask = m < 1.0 ? vec3(1.0, 0.8, 0.8) : m < 2.0 ? vec3(0.8, 1.0, 0.8) : vec3(0.8, 0.8, 1.0);
+    col *= mix(vec3(1.0), mask, 0.3) * 1.15; // boost offsets mask + scanline darkening
+
+    // Vignette
+    float v = 16.0 * uv.x * uv.y * (1.0 - uv.x) * (1.0 - uv.y);
+    col *= mix(0.55, 1.0, pow(clamp(v, 0.0, 1.0), 0.3));
+
+    // Film grain
+    col += (crtHash(uv * res + fract(time) * 100.0) - 0.5) * 0.05;
+
+    // Power-on: a bright line opens horizontally, then vertically
+    vec2 c = abs(uv - 0.5) * 2.0;
+    float sx = smoothstep(0.0, 0.35, power);
+    float sy = max(smoothstep(0.35, 1.0, power), 0.006);
+    float inside = step(c.x, sx) * step(c.y, sy);
+    float opening = 1.0 - smoothstep(0.35, 1.0, power);
+    col = col * inside + inside * opening * vec3(2.2, 2.4, 2.6);
+    // Soft phosphor halo around the opening line
+    float halo = exp(-pow(max(c.y - sy, 0.0) * 18.0, 2.0)) * smoothstep(sx + 0.05, sx - 0.05, c.x);
+    col += (1.0 - inside) * halo * opening * vec3(0.35, 0.45, 0.6) * step(0.001, power);
+
+    return col;
+  }
+`;
+
 export function createEffects(videoTexture: THREE.VideoTexture, ui: UI): THREE.Mesh {
   const material = new THREE.ShaderMaterial({
     uniforms: {
       // Main textures
       u_texture: { value: videoTexture },
       u_combinedTexture: { value: ui.texture },
-      
+
       // Display properties
       u_aspect: { value: 16 / 9 },
       u_resolution: { value: new THREE.Vector2(1920, 1080) },
-      
+
       // Visual effect controls
       u_distortionAmount: { value: 0.06 },
       u_bloom: { value: 0.8 },
       u_time: { value: 0 },
+
+      // Mouse, driven by events.ts. events.ts reads u_tiltAmount/u_textShift for hit-testing.
+      u_mouse: { value: new THREE.Vector2(0, 0) }, // -1..1 across the window, smoothed
+      u_cursor: { value: new THREE.Vector2(0.5, 0.5) }, // cursor in screen uv (0..1, y up)
+      u_presence: { value: 0 }, // 0..1, cursor over the page
+      u_speed: { value: 0 }, // 0..1, smoothed cursor speed
+      u_tiltAmount: { value: 0.05 },
+      u_textShift: { value: 0.004 },
+      u_glitch: { value: 0 }, // 0..1, spikes on hover/click
+
+      // Boot sequence, driven by Scene.tsx
+      u_power: { value: 0 }, // 0..1, power-on line
+      u_videoFade: { value: 0 }, // 0..1, fades the video in after boot
     },
 
     vertexShader: `
@@ -25,7 +82,7 @@ export function createEffects(videoTexture: THREE.VideoTexture, ui: UI): THREE.M
         gl_Position = vec4(position, 1.0);
       }
     `,
-    
+
     fragmentShader: `
       precision highp float;
       varying vec2 vUv;
@@ -38,6 +95,17 @@ export function createEffects(videoTexture: THREE.VideoTexture, ui: UI): THREE.M
       uniform float u_time;
       uniform vec2 u_resolution;
       uniform float u_bloom;
+      uniform vec2 u_mouse;
+      uniform vec2 u_cursor;
+      uniform float u_presence;
+      uniform float u_speed;
+      uniform float u_tiltAmount;
+      uniform float u_textShift;
+      uniform float u_glitch;
+      uniform float u_power;
+      uniform float u_videoFade;
+
+      ${crtPostGLSL}
 
       // Calculate distance to a rounded rectangle
       float roundedRectDistance(vec2 pt, vec2 size, float radius) {
@@ -66,9 +134,18 @@ export function createEffects(videoTexture: THREE.VideoTexture, ui: UI): THREE.M
       }
 
       void main() {
+        // CRT "magnet": pinch the picture around the cursor (zero displacement at the cursor itself)
+        vec2 toCursor = (vUv - u_cursor) * vec2(u_aspect, 1.0);
+        float magnet = u_presence * (0.35 + u_speed) * exp(-dot(toCursor, toCursor) * 30.0);
+        vec2 screenUV = vUv - (vUv - u_cursor) * magnet * 0.12;
+
         // Convert UV coordinates to centered coordinate system
-        vec2 uv = vUv * 2.0 - 1.0;
+        vec2 uv = screenUV * 2.0 - 1.0;
         uv.x *= u_aspect;
+
+        // 3D tilt: the side nearest the mouse leans toward the viewer
+        // (events.ts mirrors tilt + barrel + text shift for hit-testing; keep them in sync)
+        uv /= 1.0 + dot(uv, u_mouse * u_tiltAmount);
 
         // Apply barrel distortion for CRT effect
         float r = length(uv);
@@ -87,32 +164,40 @@ export function createEffects(videoTexture: THREE.VideoTexture, ui: UI): THREE.M
         // Discard pixels outside valid texture range
         if (finalUV.x < 0.0 || finalUV.x > 1.0 || finalUV.y < 0.0 || finalUV.y > 1.0) discard;
 
-        // Apply chromatic aberration to the video texture
-        float caAmount = 0.007;
-        vec3 videoColor = chromaticAberration(u_texture, finalUV, caAmount);
-        
+        // Glitch tear: random horizontal bands slip sideways while u_glitch is high
+        float band = step(1.0 - u_glitch * 0.25, noise2d(vec2(floor(finalUV.y * 40.0), floor(u_time * 20.0))));
+        float tear = band * (noise2d(vec2(floor(finalUV.y * 40.0), u_time)) - 0.5) * 0.04 * u_glitch;
+
+        // Video background: deepest layer, moves against the mouse
+        vec2 videoUV = (finalUV - 0.5) * 0.97 + 0.5 + u_mouse * 0.012 + vec2(tear, 0.0);
+
+        // Apply chromatic aberration to the video texture (more when moving fast)
+        float caAmount = 0.007 + u_glitch * 0.02 + u_speed * 0.012;
+        vec3 videoColor = chromaticAberration(u_texture, videoUV, caAmount);
+
         // Generate bloom effect by sampling surrounding pixels
         vec3 bloom = vec3(0.0);
         float bloomRadius = 0.005;
         for(int i = 0; i < 8; i++) {
           float angle = float(i) * 0.785398; // 45 degree increments
           vec2 offset = vec2(cos(angle), sin(angle)) * bloomRadius;
-          bloom += chromaticAberration(u_texture, finalUV + offset, caAmount) * 0.125;
+          bloom += chromaticAberration(u_texture, videoUV + offset, caAmount) * 0.125;
         }
-        
+
         // Mix original video with bloom effect
         videoColor = mix(videoColor, bloom, u_bloom * 0.3);
-        
-        // Dim the video to make UI overlay more visible
-        videoColor *= 0.5;
 
-        // Sample UI texture with glitch effects
-        vec2 textUV = finalUV;
+        // Dim the video to make UI overlay more visible; fade in after boot
+        videoColor *= 0.5 * u_videoFade;
 
-        // Generate glitch offsets using noise
-        float glitchXOffset = (noise2d(vec2(textUV.y * 100.0, u_time * 35.0)) - 0.5) * 0.002;
-        float glitchYOffset = (noise2d(vec2(textUV.x * 100.0 + 1000.0, u_time * 25.0)) - 0.5) * 0.002;
-        vec2 glitchOffset = vec2(glitchXOffset, glitchYOffset);
+        // UI layer floats above the video: moves with the mouse
+        vec2 textUV = finalUV - u_mouse * u_textShift;
+
+        // Generate glitch offsets using noise (stronger while glitching or moving fast)
+        float glitchScale = 1.0 + u_glitch * 6.0 + u_speed * 1.5;
+        float glitchXOffset = (noise2d(vec2(textUV.y * 100.0, u_time * 35.0)) - 0.5) * 0.002 * glitchScale;
+        float glitchYOffset = (noise2d(vec2(textUV.x * 100.0 + 1000.0, u_time * 25.0)) - 0.5) * 0.002 * glitchScale;
+        vec2 glitchOffset = vec2(glitchXOffset + tear, glitchYOffset);
         vec2 glitchUV = (textUV + glitchOffset);
 
         // Sample the UI texture with glitch offset
@@ -136,9 +221,16 @@ export function createEffects(videoTexture: THREE.VideoTexture, ui: UI): THREE.M
         // Blend video background with UI overlay
         vec3 finalColor = mix(videoColor, textColor, alpha);
 
+        // Magnet color spectrum, swirling around the cursor
+        float angle = atan(toCursor.y, toCursor.x) / 6.2831;
+        vec3 rainbow = 0.5 + 0.5 * cos(6.2831 * (angle + u_time * 0.3 + vec3(0.0, 0.33, 0.67)));
+        finalColor = mix(finalColor, finalColor * rainbow * 1.6 + rainbow * 0.03, clamp(magnet * 2.5, 0.0, 1.0) * 0.55);
+
         // Apply flickering effect for retro feel
         float flicker = 0.95 + 0.1 * sin(u_time * 20.0 + textUV.y * 50.0);
         finalColor *= flicker;
+
+        finalColor = crtPost(finalColor, finalUV, u_resolution, u_time, u_power);
 
         gl_FragColor = vec4(finalColor, 1.0);
       }
@@ -148,7 +240,7 @@ export function createEffects(videoTexture: THREE.VideoTexture, ui: UI): THREE.M
 
   // Create a full-screen quad geometry
   const geometry = new THREE.PlaneGeometry(2, 2);
-  
+
   // Create and return the mesh with shader material
   const mesh = new THREE.Mesh(geometry, material);
   return mesh;

@@ -1,150 +1,119 @@
 import * as THREE from 'three';
 import { UI } from './components/UI';
 import { buttons } from './config';
+import { sound } from './sound';
 
 export function setupEventHandlers(
   renderer: THREE.WebGLRenderer,
   ui: UI,
+  material: THREE.ShaderMaterial,
+  reducedMotion: boolean,
 ) {
-  // State variables to manage button hover and animation progress
-  let hoveredButton: string | null = null;
-  const buttonHoverProgresses = new Array(buttons.length).fill(0);
-  const targetButtonHoverProgresses = new Array(buttons.length).fill(0);
+  let hoveredIndex = -1;
+  const hovers = new Array(buttons.length).fill(0);
+  const targetHovers = new Array(buttons.length).fill(0);
+  const targetMouse = new THREE.Vector2(0, 0);
+  const lastMouse = targetMouse.clone();
+  let targetPresence = 0;
+  const canvas = renderer.domElement;
 
-  const screenToCanvasCoords = (screenX: number, screenY: number) => {
-    const canvas = renderer.domElement;
+  // Map a screen point to UI-texture pixels (1920x1080) with the same tilt, barrel distortion
+  // and text-layer shift as the fragment shader in Effects.tsx, so hit areas match what is drawn.
+  // The cursor magnet is skipped: it displaces nothing at the cursor itself.
+  const screenToTexture = (clientX: number, clientY: number) => {
     const rect = canvas.getBoundingClientRect();
-    
-    // Convert to canvas-relative coordinates
-    const canvasX = screenX - rect.left;
-    const canvasY = screenY - rect.top;
-    
-    // Normalize to 0-1 range
-    const normalizedX = canvasX / rect.width;
-    const normalizedY = canvasY / rect.height;
-    
-    // Scale to texture dimensions (1920x1080)
-    const textureX = normalizedX * 1920;
-    const textureY = normalizedY * 1080;
-    
-    return { x: textureX, y: textureY };
+    const u = material.uniforms;
+    const aspect: number = u.u_aspect.value;
+    const k: number = u.u_distortionAmount.value;
+    const tilt: number = u.u_tiltAmount.value;
+    const shift: number = u.u_textShift.value;
+    const mouse: THREE.Vector2 = u.u_mouse.value;
+
+    let x = (((clientX - rect.left) / rect.width) * 2 - 1) * aspect;
+    let y = (1 - (clientY - rect.top) / rect.height) * 2 - 1;
+    const den = 1 + (x * mouse.x + y * mouse.y) * tilt;
+    x /= den;
+    y /= den;
+    const scale = 1 + k * (x * x + y * y); // (r + k r^3) / r
+    const tu = ((x * scale) / aspect) * 0.5 + 0.5 - mouse.x * shift;
+    const tv = y * scale * 0.5 + 0.5 - mouse.y * shift;
+
+    // Texture is flipped on upload: v = 1 is the canvas top
+    return { x: tu * 1920, y: (1 - tv) * 1080 };
   };
 
+  const buttonAt = (clientX: number, clientY: number) => {
+    const { x, y } = screenToTexture(clientX, clientY);
+    return ui.buttonRects.findIndex(r => r !== null && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h);
+  };
 
-
-  const isInButtonBounds = (canvasX: number, canvasY: number) => {
-    // Create temporary canvas for text measurement (matches UI.tsx font settings)
-    const tempCanvas = document.createElement("canvas");
-    const tempCtx = tempCanvas.getContext("2d");
-    if (!tempCtx) return null;
-    tempCtx.font = "bold 40px 'Courier New', Courier, monospace";
-
-    // Base positioning coordinates (calibrated to match UI.tsx positioning)
-    const clickableButtonX = 160;
-    const clickableButtonY = 170;
-    const buttonYOffset = 70;
-
-    for (let i = 0; i < buttons.length; i++) {
-      const button = buttons[i];
-      const buttonText = button.text;
-      const btnWidth = tempCtx.measureText(buttonText).width - 14;
-      const btnX = clickableButtonX + 13;
-      const btnY = clickableButtonY + i * buttonYOffset;
-
-      // Visual curvature factor for more natural button interaction
-      const curveFactor = -20;
-
-      if (canvasX >= btnX && canvasX <= btnX + btnWidth) {
-        const progressAcrossButton = (canvasX - btnX) / btnWidth;
-        const curvedY = btnY + (curveFactor * progressAcrossButton);
-        if (canvasY >= curvedY && canvasY <= curvedY + 50) {
-          return button.text;
-        }
-      }
+  const glitch = (amount: number) => {
+    if (!reducedMotion) {
+      material.uniforms.u_glitch.value = Math.max(material.uniforms.u_glitch.value, amount);
     }
-
-    // No button found at this coordinate
-    return null;
   };
 
   const handleClick = (event: MouseEvent) => {
-    // Prevent default browser behavior
+    const index = buttonAt(event.clientX, event.clientY);
+    if (index < 0) return;
     event.preventDefault();
-    event.stopPropagation();
-    
-    // Convert click coordinates to canvas space
-    const { x: canvasX, y: canvasY } = screenToCanvasCoords(event.clientX, event.clientY);
-    const clickedButton = isInButtonBounds(canvasX, canvasY);
-
-    // Handle button-specific navigation
-    if (clickedButton) {
-      const button = buttons.find(b => b.text === clickedButton);
-      if (button) {
-        const link = document.createElement('a');
-        link.href = button.url;
-        
-        // Open in new tab with security attributes
-        link.target = '_blank';
-        link.rel = 'noopener noreferrer';
-        
-        // Programmatically trigger click
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-      }
-    }
+    glitch(1);
+    sound.blip(440, 0.12, 0.06);
+    window.open(buttons[index].url, '_blank', 'noopener,noreferrer');
   };
 
   const handleMouseMove = (event: MouseEvent) => {
-    // Convert mouse coordinates to canvas space
-    const { x: canvasX, y: canvasY } = screenToCanvasCoords(event.clientX, event.clientY);
-    const currentHoveredButton = isInButtonBounds(canvasX, canvasY);
+    targetMouse.set((event.clientX / window.innerWidth) * 2 - 1, 1 - (event.clientY / window.innerHeight) * 2);
+    const rect = canvas.getBoundingClientRect();
+    material.uniforms.u_cursor.value.set((event.clientX - rect.left) / rect.width, 1 - (event.clientY - rect.top) / rect.height);
+    targetPresence = reducedMotion ? 0 : 1;
 
-    // Only update if hover state has changed (performance optimization)
-    if (currentHoveredButton !== hoveredButton) {
-      hoveredButton = currentHoveredButton;
-      
-      // Set target animation states based on hover
-      for (let i = 0; i < buttons.length; i++) {
-        targetButtonHoverProgresses[i] = (hoveredButton === buttons[i].text) ? 1 : 0;
-      }
-      
-      // Update cursor appearance
-      renderer.domElement.style.cursor = hoveredButton ? 'pointer' : 'default';
+    const index = buttonAt(event.clientX, event.clientY);
+    if (index === hoveredIndex) return;
+    hoveredIndex = index;
+    targetHovers.forEach((_, i) => (targetHovers[i] = i === index ? 1 : 0));
+    canvas.style.cursor = index >= 0 ? 'pointer' : 'default';
+    if (index >= 0) {
+      glitch(0.5);
+      sound.blip();
     }
   };
 
-  const canvas = renderer.domElement;
-  
-  // Attach event listeners with appropriate options
-  canvas.addEventListener('click', handleClick, { passive: false });
-  canvas.addEventListener('mousemove', handleMouseMove);
+  const handleLeave = () => {
+    targetPresence = 0;
+    targetMouse.set(0, 0);
+  };
 
-  const updateHoverProgress = () => {
-    const lerpSpeed = 0.1; // Animation speed (higher = faster transitions)
-    let needsUpdate = false;
+  canvas.addEventListener('click', handleClick);
+  window.addEventListener('mousemove', handleMouseMove);
+  document.addEventListener('mouseleave', handleLeave);
+  window.addEventListener('blur', handleLeave);
 
+  // Call once per frame. Returns current hover progress per button.
+  const update = () => {
     for (let i = 0; i < buttons.length; i++) {
-      buttonHoverProgresses[i] += (targetButtonHoverProgresses[i] - buttonHoverProgresses[i]) * lerpSpeed;
-      if (Math.abs(buttonHoverProgresses[i] - targetButtonHoverProgresses[i]) > 0.01) {
-        needsUpdate = true;
-      }
+      hovers[i] += (targetHovers[i] - hovers[i]) * 0.1;
+      if (Math.abs(hovers[i] - targetHovers[i]) < 0.01) hovers[i] = targetHovers[i];
     }
+    const u = material.uniforms;
+    if (!reducedMotion) u.u_mouse.value.lerp(targetMouse, 0.05);
+    u.u_glitch.value *= 0.9;
+    u.u_presence.value += (targetPresence - u.u_presence.value) * 0.08;
 
-    if (needsUpdate) {
-      // Update UI with current progress values
-      ui.draw(hoveredButton, buttonHoverProgresses);
-      return true;
-    }
-    return false;
+    // Speed: fast flicks push toward 1, then it eases back down
+    const speed = reducedMotion ? 0 : Math.min(targetMouse.distanceTo(lastMouse) * 12, 1);
+    u.u_speed.value += (speed - u.u_speed.value) * (speed > u.u_speed.value ? 0.3 : 0.05);
+    lastMouse.copy(targetMouse);
+    return hovers;
   };
 
   return {
     cleanup: () => {
       canvas.removeEventListener('click', handleClick);
-      canvas.removeEventListener('mousemove', handleMouseMove);
+      window.removeEventListener('mousemove', handleMouseMove);
+      document.removeEventListener('mouseleave', handleLeave);
+      window.removeEventListener('blur', handleLeave);
     },
-    
-    updateHoverProgress,
+    update,
   };
 }

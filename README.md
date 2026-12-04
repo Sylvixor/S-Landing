@@ -6,21 +6,29 @@ A simple landing page project for my website.
 
 ## Overview
 
-This project is a basic landing page built with TypeScript and React, utilizing Vite as a build tool. It includes a basic overlay component and is designed to be a lightweight and maintainable starting point for a personal website.
+This project is the landing page for my website. It renders the whole page as an old CRT monitor using TypeScript, React and Three.js, built with Vite. The UI (headline, buttons and credit) is drawn to a canvas and shown through a custom WebGL shader together with a looping background video.
 
 ## Features
 
--   Built with TypeScript for type safety and maintainability.
--   Uses React for a component-based UI.
--   Includes a basic overlay component.
--   Utilizes Vite for fast development and optimized builds.
--   Modern and clean design.
+-   **CRT look:** barrel distortion, rounded screen edges, scanlines, an RGB phosphor mask, vignette, film grain, chromatic aberration, bloom and a rolling tracking bar.
+-   **Boot sequence:** a phosphor dot opens into the screen, then terminal lines type out with aligned `[ OK ]` status tags. The `tuning signal` step waits for the background video to load (or gives up after 6 seconds), then the lines slide away and the headline types in.
+-   **Mouse effects (desktop):** the screen tilts toward the cursor, the text and video layers move in opposite directions for depth, a color-spectrum "magnet" swirls around the cursor, and fast movement adds extra color split. Buttons glitch on hover and click.
+-   **Optional sound:** a `[ sound: off ]` toggle in the bottom-left corner plays a synthesized CRT hum and UI beeps. It uses the Web Audio API, so there are no audio files.
+-   **Accessible:** the canvas content is mirrored in hidden HTML (a heading and real links) for screen readers and keyboard users. Users with "reduced motion" enabled skip the animations.
+-   **Mobile layout:** a simplified version with the same CRT look for screens narrower than 768px.
+
+## Customizing
+
+Edit `src/config.ts`:
+
+-   `headline`: the headline lines. Desktop joins them with a space; mobile shows one per line.
+-   `buttons`: the project links (`text` and `url`). Click areas follow the drawn buttons automatically.
 
 ## Prerequisites
 
 Before you begin, ensure you have the following installed:
 
--   [Node.js](https://nodejs.org/) (v16 or higher)
+-   [Node.js](https://nodejs.org/) (v20.19 or higher, required by Vite 7)
 -   [npm](https://www.npmjs.com/) or [Yarn](https://yarnpkg.com/)
 
 ## Installation
@@ -69,11 +77,13 @@ S-Landing/
 ├── package-lock.json
 ├── package.json
 ├── public/
-|   └── BG.mp4
+|   ├── BG.mp4
+|   └── favicon.svg
 ├── src/
 │   ├── config.ts
 │   ├── events.ts
 |   ├── main.tsx
+|   ├── sound.ts
 |   └── components/
 |       ├── App.tsx
 |       ├── Effects.tsx
@@ -82,24 +92,28 @@ S-Landing/
 |       └── UI.tsx
 ├── style.css
 ├── tsconfig.json
-└── tsconfig.node.json
+├── tsconfig.node.json
+└── wrangler.jsonc
 ```
 
--   `index.html`: Main HTML file.
+-   `index.html`: Main HTML file (tab title, favicon, meta tags).
 -   `src/`: Contains the React components and TypeScript source code.
-    -   `config.ts`: Defines buttons. 
-    -   `events.ts`: Manages user interactions.
+    -   `config.ts`: Headline text and buttons.
+    -   `events.ts`: Mouse input: hover and click hit-testing (mirrors the shader's screen distortion), tilt, cursor tracking and glitch triggers.
     -   `main.tsx`: Entry point for the React application.
+    -   `sound.ts`: Synthesized CRT hum and UI beeps (Web Audio API).
     -   `components/`: Contains the components.
-        -   `App.tsx`: Main application component.
-        -   `Effects.tsx`: Applies visual effects.
+        -   `App.tsx`: Picks the desktop or mobile view and renders the hidden accessible heading and links.
+        -   `Effects.tsx`: The CRT shader, including the shared post-processing used by both views.
         -   `Mobile.tsx`: Mobile website.
-        -   `Scene.tsx`: Handles environment.
-        -   `UI.tsx`: User interface.
+        -   `Scene.tsx`: Desktop renderer, background video, boot timing and the sound toggle.
+        -   `UI.tsx`: Draws the boot sequence and the main screen (typewriter, cursor, divider, buttons, credit) to a canvas.
 -   `public/`: Static assets.
     -   `BG.mp4`: Background video.
--   `style.css`: Basic styles for the landing page.
+    -   `favicon.svg`: Tab icon.
+-   `style.css`: Basic styles for the landing page, the sound toggle and the hidden accessible links.
 -   `tsconfig.json`: TypeScript configuration file.
+-   `wrangler.jsonc`: Cloudflare deployment configuration (serves `dist/`).
 -   `LICENSE`: License file.
 -   `README.md`: Documentation file.
 

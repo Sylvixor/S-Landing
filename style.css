@@ -12,42 +12,44 @@ body {
   background-color: black;
 }
 
-#loading-overlay {
+.sound-toggle {
   position: fixed;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
-  background-color: black;
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  z-index: 9999;
-  opacity: 1; /* Always visible initially */
-  pointer-events: auto; /* Always interactive initially */
-  transition: opacity 0.5s ease-out;
+  left: 16px;
+  bottom: 16px;
+  z-index: 10;
+  background: none;
+  border: none;
+  color: rgba(255, 255, 255, 0.5);
+  font: bold 14px 'Courier New', Courier, monospace;
+  cursor: pointer;
 }
 
-#loading-overlay.hidden {
-  opacity: 0;
-  pointer-events: none;
+.sound-toggle:hover,
+.sound-toggle:focus-visible {
+  color: white;
 }
 
-.spinner {
-  border: 4px solid rgba(255, 255, 255, 0.3);
-  border-top: 4px solid #fff;
-  border-radius: 50%;
-  width: 40px;
-  height: 40px;
-  animation: spin 1s linear infinite;
-  opacity: 1; /* Always visible initially */
+.sr-only,
+.sr-links a {
   position: absolute;
-  /* Position relative to the 16:9 video area */
-  top: calc(50vh - (50vw / 16 * 9) / 2 + -125px); /* Adjust 10px for padding */
-  right: calc(50vw - (50vw / 16 * 9) / 2 + -450px); /* Adjust 10px for padding */
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
 }
 
-@keyframes spin {
-  0% { transform: rotate(0deg); }
-  100% { transform: rotate(360deg); }
+/* Keyboard users see the link they tab to */
+.sr-links a:focus {
+  position: fixed;
+  top: 16px;
+  left: 16px;
+  z-index: 10;
+  width: auto;
+  height: auto;
+  clip: auto;
+  padding: 8px 12px;
+  background: white;
+  color: black;
+  font: bold 16px 'Courier New', Courier, monospace;
 }

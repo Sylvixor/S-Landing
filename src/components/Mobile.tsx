@@ -1,6 +1,7 @@
 import React, { useRef, useEffect } from 'react';
 import * as THREE from 'three';
-import { buttons } from '../config';
+import { buttons, headline } from '../config';
+import { crtPostGLSL } from './Effects';
 
 const Mobile: React.FC = () => {
   const mountRef = useRef<HTMLDivElement>(null);
@@ -62,7 +63,11 @@ const Mobile: React.FC = () => {
     // Function to draw UI elements (text and buttons) on the 2D canvas
     const drawUI = () => {
       ctx.clearRect(0, 0, uiCanvas.width, uiCanvas.height);
+      // Shrink the headline font if its widest line would overflow the zoomed mobile view
       ctx.font = "bold 80px 'Courier New', monospace";
+      const maxLineWidth = Math.max(...headline.map(line => ctx.measureText(line).width));
+      const headSize = Math.min(80, Math.floor((80 * 680) / maxLineWidth));
+      ctx.font = `bold ${headSize}px 'Courier New', monospace`;
       ctx.fillStyle = 'white';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
@@ -71,19 +76,21 @@ const Mobile: React.FC = () => {
       const centerX = uiCanvas.width / 2;
       
       // Draw welcome text
-      const welcomeLines = ['welcome, see', 'projects below'];
+      const welcomeLines = headline;
       let currentY = uiCanvas.height / 2 - 200;
       
       welcomeLines.forEach((line, i) => {
-        ctx.fillText(line, centerX, currentY + (i * 100));
+        ctx.fillText(line, centerX, currentY + i * headSize * 1.25);
       });
 
       currentY += 150 + gap;
 
       // Draw horizontal separator line
       ctx.beginPath();
-      ctx.moveTo(centerX - 300, currentY);
-      ctx.lineTo(centerX + 300, currentY);
+      // Divider matches the widest headline line
+      const dividerHalf = Math.max(...headline.map(line => ctx.measureText(line).width)) / 2;
+      ctx.moveTo(centerX - dividerHalf, currentY);
+      ctx.lineTo(centerX + dividerHalf, currentY);
       ctx.strokeStyle = "rgba(255, 255, 255, 0.6)";
       ctx.lineWidth = 4;
       ctx.stroke();
@@ -174,6 +181,7 @@ const Mobile: React.FC = () => {
         u_resolution: { value: new THREE.Vector2(width, height) },
         u_bloom: { value: 0.8 },
         u_brightnessFlicker: { value: 0.04 },
+        u_power: { value: 0 },
       },
       vertexShader: `
         varying vec2 vUv;
@@ -194,6 +202,9 @@ const Mobile: React.FC = () => {
         uniform vec2 u_resolution;
         uniform float u_bloom;
         uniform float u_brightnessFlicker;
+        uniform float u_power;
+
+        ${crtPostGLSL}
 
         // Calculate distance to rounded rectangle
         float roundedRectDistance(vec2 pt, vec2 size, float radius) {
@@ -288,6 +299,8 @@ const Mobile: React.FC = () => {
           // Add overall brightness flickering
           finalColor *= (1.0 - u_brightnessFlicker + u_brightnessFlicker * sin(u_time * 100.0));
 
+          finalColor = crtPost(finalColor, finalUV, u_resolution, u_time, u_power);
+
           gl_FragColor = vec4(finalColor, 1.0);
         }
       `,
@@ -331,9 +344,13 @@ const Mobile: React.FC = () => {
 
     // Animation loop
     const clock = new THREE.Clock();
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    let frameId = 0;
     const animate = () => {
-      requestAnimationFrame(animate);
-      material.uniforms.u_time.value = clock.getElapsedTime();
+      frameId = requestAnimationFrame(animate);
+      const t = clock.getElapsedTime();
+      material.uniforms.u_time.value = t;
+      material.uniforms.u_power.value = reducedMotion ? 1 : Math.min(t / 0.7, 1);
       renderer.render(scene, camera);
     };
 
@@ -341,6 +358,8 @@ const Mobile: React.FC = () => {
 
     // Cleanup function for React useEffect
     return () => {
+      cancelAnimationFrame(frameId);
+      canvas.removeEventListener('click', handleClick);
       window.removeEventListener('resize', handleResize);
       if (mountRef.current) {
         mountRef.current.removeChild(renderer.domElement);
