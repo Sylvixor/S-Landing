@@ -14,10 +14,13 @@ export function setupEventHandlers(
   const targetHovers = new Array(buttons.length).fill(0);
   const targetMouse = new THREE.Vector2(0, 0);
   const lastMouse = targetMouse.clone();
+  // Tilt, parallax and the cursor spectrum need a hovering pointer; on touch screens they would
+  // jump to each tap and stay there.
+  const mouseEffects = !reducedMotion && window.matchMedia('(hover: hover)').matches;
   let targetPresence = 0;
   const canvas = renderer.domElement;
 
-  // Map a screen point to UI-texture pixels (1920x1080) with the same tilt, barrel distortion
+  // Map a screen point to UI layout units (ui.W x ui.H) with the same tilt, barrel distortion
   // and text-layer shift as the fragment shader in Effects.tsx, so hit areas match what is drawn.
   // The cursor magnet is skipped: it displaces nothing at the cursor itself.
   const screenToTexture = (clientX: number, clientY: number) => {
@@ -39,7 +42,7 @@ export function setupEventHandlers(
     const tv = y * scale * 0.5 + 0.5 - mouse.y * shift;
 
     // Texture is flipped on upload: v = 1 is the canvas top
-    return { x: tu * 1920, y: (1 - tv) * 1080 };
+    return { x: tu * ui.W, y: (1 - tv) * ui.H };
   };
 
   const buttonAt = (clientX: number, clientY: number) => {
@@ -66,7 +69,7 @@ export function setupEventHandlers(
     targetMouse.set((event.clientX / window.innerWidth) * 2 - 1, 1 - (event.clientY / window.innerHeight) * 2);
     const rect = canvas.getBoundingClientRect();
     material.uniforms.u_cursor.value.set((event.clientX - rect.left) / rect.width, 1 - (event.clientY - rect.top) / rect.height);
-    targetPresence = reducedMotion ? 0 : 1;
+    targetPresence = mouseEffects ? 1 : 0;
 
     const index = buttonAt(event.clientX, event.clientY);
     if (index === hoveredIndex) return;
@@ -96,12 +99,12 @@ export function setupEventHandlers(
       if (Math.abs(hovers[i] - targetHovers[i]) < 0.01) hovers[i] = targetHovers[i];
     }
     const u = material.uniforms;
-    if (!reducedMotion) u.u_mouse.value.lerp(targetMouse, 0.05);
+    if (mouseEffects) u.u_mouse.value.lerp(targetMouse, 0.05);
     u.u_glitch.value *= 0.9;
     u.u_presence.value += (targetPresence - u.u_presence.value) * 0.08;
 
     // Speed: fast flicks push toward 1, then it eases back down
-    const speed = reducedMotion ? 0 : Math.min(targetMouse.distanceTo(lastMouse) * 12, 1);
+    const speed = !mouseEffects ? 0 : Math.min(targetMouse.distanceTo(lastMouse) * 12, 1);
     u.u_speed.value += (speed - u.u_speed.value) * (speed > u.u_speed.value ? 0.3 : 0.05);
     lastMouse.copy(targetMouse);
     return hovers;

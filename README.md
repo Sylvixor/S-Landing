@@ -15,13 +15,13 @@ This project is the landing page for my website. It renders the whole page as an
 -   **Mouse effects (desktop):** the screen tilts toward the cursor, the text and video layers move in opposite directions for depth, a color-spectrum "magnet" swirls around the cursor, and fast movement adds extra color split. Buttons glitch on hover and click.
 -   **Optional sound:** a `[ sound: off ]` toggle in the bottom-left corner plays a synthesized CRT hum and UI beeps. It uses the Web Audio API, so there are no audio files.
 -   **Accessible:** the canvas content is mirrored in hidden HTML (a heading and real links) for screen readers and keyboard users. Users with "reduced motion" enabled skip the animations.
--   **Mobile layout:** a simplified version with the same CRT look for screens narrower than 768px.
+-   **Any screen size:** windows at least 768px wide get a 16:9 screen with the whole video, scaled to fit with black bars where needed (ultrawides, tablets in portrait). Narrower screens (phones) get a compact layout: no video (it is not even downloaded), the text and buttons centered on a screen that follows the phone's shape, with all CRT effects. Rendering adapts to display scaling (2x, 125%, 150%, phones) so it stays sharp. Touch screens skip the hover-only mouse effects.
 
 ## Customizing
 
 Edit `src/config.ts`:
 
--   `headline`: the headline lines. Desktop joins them with a space; mobile shows one per line.
+-   `headline`: the headline lines. The full layout joins them with a space; the compact (phone) layout shows one per line, centered.
 -   `buttons`: the project links (`text` and `url`). Click areas follow the drawn buttons automatically.
 
 ## Prerequisites
@@ -87,7 +87,6 @@ S-Landing/
 |   └── components/
 |       ├── App.tsx
 |       ├── Effects.tsx
-|       ├── Mobile.tsx
 |       ├── Scene.tsx
 |       └── UI.tsx
 ├── style.css
@@ -103,11 +102,10 @@ S-Landing/
     -   `main.tsx`: Entry point for the React application.
     -   `sound.ts`: Synthesized CRT hum and UI beeps (Web Audio API).
     -   `components/`: Contains the components.
-        -   `App.tsx`: Picks the desktop or mobile view and renders the hidden accessible heading and links.
-        -   `Effects.tsx`: The CRT shader, including the shared post-processing used by both views.
-        -   `Mobile.tsx`: Mobile website.
-        -   `Scene.tsx`: Desktop renderer, background video, boot timing and the sound toggle.
-        -   `UI.tsx`: Draws the boot sequence and the main screen (typewriter, cursor, divider, buttons, credit) to a canvas.
+        -   `App.tsx`: Renders the scene and the hidden accessible heading and links.
+        -   `Effects.tsx`: The CRT shader.
+        -   `Scene.tsx`: Renderer, full/compact layout choice, screen sizing and resolution, background video, boot timing and the sound toggle.
+        -   `UI.tsx`: Draws the boot sequence and the main screen (typewriter, cursor, divider, buttons, credit) to a canvas, laid out for the screen's shape.
 -   `public/`: Static assets.
     -   `BG.mp4`: Background video.
     -   `favicon.svg`: Tab icon.

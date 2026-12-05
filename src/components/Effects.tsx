@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { UI } from './UI';
 
-// Shared CRT post-process, used by the desktop and mobile shaders.
+// CRT post-process: scanlines, mask, vignette, grain, tracking bar and the power-on line.
 // uv: 0..1 screen-space texture coords, res: render size in px, power: 0..1 power-on progress.
 export const crtPostGLSL = `
   float crtHash(vec2 p) {
@@ -53,7 +53,8 @@ export function createEffects(videoTexture: THREE.VideoTexture, ui: UI): THREE.M
       u_combinedTexture: { value: ui.texture },
 
       // Display properties
-      u_aspect: { value: 16 / 9 },
+      u_aspect: { value: 16 / 9 }, // screen width / height, set by Scene.tsx
+      u_videoAspect: { value: 16 / 9 }, // set once the video's size is known
       u_resolution: { value: new THREE.Vector2(1920, 1080) }, // drawing buffer size, set by Scene.tsx
 
       // Visual effect controls
@@ -91,6 +92,7 @@ export function createEffects(videoTexture: THREE.VideoTexture, ui: UI): THREE.M
       uniform sampler2D u_texture;
       uniform sampler2D u_combinedTexture;
       uniform float u_aspect;
+      uniform float u_videoAspect;
       uniform float u_distortionAmount;
       uniform float u_time;
       uniform vec2 u_resolution;
@@ -168,8 +170,9 @@ export function createEffects(videoTexture: THREE.VideoTexture, ui: UI): THREE.M
         float band = step(1.0 - u_glitch * 0.25, noise2d(vec2(floor(finalUV.y * 40.0), floor(u_time * 20.0))));
         float tear = band * (noise2d(vec2(floor(finalUV.y * 40.0), u_time)) - 0.5) * 0.04 * u_glitch;
 
-        // Video background: deepest layer, moves against the mouse
-        vec2 videoUV = (finalUV - 0.5) * 0.97 + 0.5 + u_mouse * 0.012 + vec2(tear, 0.0);
+        // Video background: deepest layer, moves against the mouse; cropped to cover the screen
+        vec2 cover = vec2(min(1.0, u_aspect / u_videoAspect), min(1.0, u_videoAspect / u_aspect));
+        vec2 videoUV = (finalUV - 0.5) * cover * 0.97 + 0.5 + u_mouse * 0.012 + vec2(tear, 0.0);
 
         // Apply chromatic aberration to the video texture (more when moving fast)
         float caAmount = 0.007 + u_glitch * 0.02 + u_speed * 0.012;

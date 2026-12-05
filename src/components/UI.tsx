@@ -3,9 +3,9 @@ import { buttons, headline } from '../config';
 
 export type ButtonRect = { x: number; y: number; w: number; h: number };
 
-// Layout is in a fixed 1920x1080 space; the canvas itself matches the render resolution.
-const W = 1920;
-const H = 1080;
+// Layout space: the short side is 1080 units on the full 16:9 screen and 600 in compact mode
+// (narrow screens, bigger text); the long side follows the screen's aspect. The canvas itself
+// matches the render resolution.
 
 const CPS = 35; // main typewriter speed, characters per second
 // Boot: terminal lines, each typed, then dot leaders run out to an aligned status column.
@@ -13,7 +13,6 @@ const BOOT_START = 0.6; // seconds; after the power-on line opens
 const BOOT_CPS = 38;
 const BOOT_X = 60;
 const BOOT_Y = 30;
-const BOOT_LINE_H = 58;
 const BOOT_STEPS = [
   { label: 'syl.os booting', waitForSignal: false },
   { label: 'tuning signal', waitForSignal: true },
@@ -35,8 +34,8 @@ const typeTimes = (text: string) => {
 };
 const BOOT_TYPE_TIMES = BOOT_STEPS.map(step => typeTimes(step.label));
 const HEADLINE = headline.join(' ');
-const MAIN_TEXTS = [HEADLINE, ...buttons.map(b => b.text)];
-const MAIN_CHARS = MAIN_TEXTS.join('').length;
+const HEAD_FONT = "bold 45px 'Courier New', Courier, monospace";
+const MARGIN_X = 60;
 
 export class UI {
   public texture: THREE.CanvasTexture;
@@ -51,14 +50,19 @@ export class UI {
   private lastKey = '';
   // The shader keys text visibility off brightness, not canvas alpha, so fades dim the text color.
   private textLevel = 1;
+  // Layout size in units (see setResolution); events.ts maps hit-tests into this space.
+  public W = 1920;
+  public H = 1080;
+  // Compact mode (narrow screens): centered layout, no video behind it. Set by Scene.tsx.
+  public compact = false;
 
   constructor() {
     // Create the canvas element for drawing UI elements
     this.canvas = document.createElement('canvas');
     this.ctx = this.canvas.getContext('2d')!;
 
-    this.canvas.width = W;
-    this.canvas.height = H;
+    this.canvas.width = this.W;
+    this.canvas.height = this.H;
 
     // Create Three.js texture from canvas
     this.texture = new THREE.CanvasTexture(this.canvas);
@@ -70,11 +74,16 @@ export class UI {
   }
 
   // Match the canvas to the render resolution so text is drawn 1:1, crisp at any screen size.
-  public setResolution(width: number, height: number) {
-    if (this.canvas.width === width && this.canvas.height === height) return;
+  public setResolution(width: number, height: number, compact: boolean) {
+    if (this.canvas.width === width && this.canvas.height === height && this.compact === compact) return;
+    this.compact = compact;
     this.canvas.width = width;
     this.canvas.height = height;
-    this.ctx.setTransform(width / W, 0, 0, height / H, 0, 0);
+    const aspect = width / height;
+    const short = compact ? 600 : 1080;
+    this.W = aspect >= 1 ? short * aspect : short;
+    this.H = aspect >= 1 ? short : short / aspect;
+    this.ctx.setTransform(width / this.W, 0, 0, height / this.H, 0, 0);
     this.texture.dispose(); // GPU storage is sized once per upload; reallocate at the new size
     this.lastKey = ''; // force a redraw
   }
@@ -89,24 +98,33 @@ export class UI {
 
     if (this.phase === 'boot') {
       // Boot animates every frame (typing, leaders, spinner); it only lasts a couple of seconds
-      this.ctx.clearRect(0, 0, W, H);
+      this.ctx.clearRect(0, 0, this.W, this.H);
       this.drawBoot(t, progress, signalOk);
       this.texture.needsUpdate = true;
       return true;
     }
 
-    const mainChars = instant ? MAIN_CHARS : clamp(Math.floor((t - mainStart) * CPS), 0, MAIN_CHARS);
-    const cursorOn = mainChars < MAIN_CHARS || Math.floor(t * 2.5) % 2 === 0;
+    const totalChars = [...this.headLines(), ...buttons.map(b => b.text)].join('').length;
+    const mainChars = instant ? totalChars : clamp(Math.floor((t - mainStart) * CPS), 0, totalChars);
+    const cursorOn = mainChars < totalChars || Math.floor(t * 2.5) % 2 === 0;
     // Credit fades in once the headline and buttons have finished typing
-    const creditAlpha = instant ? 1 : clamp((t - mainStart - MAIN_CHARS / CPS) / CREDIT_FADE, 0, 1);
+    const creditAlpha = instant ? 1 : clamp((t - mainStart - totalChars / CPS) / CREDIT_FADE, 0, 1);
     const key = `${mainChars}|${cursorOn}|${creditAlpha.toFixed(2)}|${hovers.map(h => h.toFixed(2))}`;
     if (key === this.lastKey) return false;
     this.lastKey = key;
 
-    this.ctx.clearRect(0, 0, W, H);
+    this.ctx.clearRect(0, 0, this.W, this.H);
     this.drawMain(mainChars, cursorOn, hovers, creditAlpha);
     this.texture.needsUpdate = true;
     return true;
+  }
+
+  // One headline line when it fits the screen width, else the configured lines (compact mode
+  // always stacks them, centered)
+  private headLines(): string[] {
+    if (this.compact) return headline;
+    this.ctx.font = HEAD_FONT;
+    return this.ctx.measureText(HEADLINE).width <= this.W - 2 * MARGIN_X ? [HEADLINE] : headline;
   }
 
   private setOutlinedText(font: string) {
@@ -143,7 +161,10 @@ export class UI {
       this.textLevel = 1 - p;
       this.ctx.translate(0, -40 * p * p);
     }
-    this.setOutlinedText("bold 40px 'Courier New', Courier, monospace");
+    // Shrink the boot font on narrow screens so a full line with its [ OK ] tag fits
+    const size = Math.min(40, Math.floor((this.W - 2 * BOOT_X) / ((STATUS_COL + 6) * 0.6)));
+    const lineH = Math.round(size * 1.45);
+    this.setOutlinedText(`bold ${size}px 'Courier New', Courier, monospace`);
     const cell = this.ctx.measureText('M').width;
     const blink = Math.floor(t * 2.5) % 2 === 0;
     let cursor: { x: number; y: number; solid: boolean } | null = null;
@@ -152,7 +173,7 @@ export class UI {
     for (let i = 0; i < BOOT_STEPS.length && t >= start; i++) {
       const step = BOOT_STEPS[i];
       const times = BOOT_TYPE_TIMES[i];
-      const y = BOOT_Y + i * BOOT_LINE_H;
+      const y = BOOT_Y + i * lineH;
 
       // Prompt + typed label
       const typedCount = times.filter(ct => ct <= t - start).length;
@@ -199,47 +220,68 @@ export class UI {
     this.buttonRects = buttons.map(() => null);
     let remaining = chars;
     let cursor: { x: number; y: number; font: string } | null = null;
-    const headY = 30;
-    const buttonY = 120;
+    const lineH = 58;
     const paddingY = 6;
+    const paddingX = 16;
+    const btnHeight = 50;
+    const btnGap = 20;
+    const headToButtons = 90;
+    const btnFont = "bold 40px 'Courier New', Courier, monospace";
 
-    // Headline
-    const headFont = "bold 45px 'Courier New', Courier, monospace";
-    this.setOutlinedText(headFont);
-    const welcomeX = 60;
-    const typedHead = HEADLINE.slice(0, remaining);
-    remaining -= HEADLINE.length;
-    this.drawOutlined(typedHead, welcomeX, headY);
-    const typedWidth = this.ctx.measureText(typedHead).width;
-    const headCursor = { x: welcomeX + typedWidth, y: headY, font: headFont };
-    if (remaining < 0) cursor = headCursor;
+    // Full screen: top-left. Compact: the whole block centered on the screen.
+    this.setOutlinedText(HEAD_FONT);
+    const lines = this.headLines();
+    const blockH = (lines.length - 1) * lineH + headToButtons + buttons.length * (btnHeight + btnGap) - btnGap;
+    const headY = this.compact ? Math.round((this.H - blockH) / 2) : 30;
+    const lineX = (line: string) => (this.compact ? (this.W - this.ctx.measureText(line).width) / 2 : MARGIN_X);
 
-    // Divider: grows with the typed headline and covers the cursor cell after it,
-    // centred in the gap between the lowest descender and the button tops.
+    // Headline, typed line by line (each line keeps its final position while typing)
+    let widest = 0;
+    let typedWidest = 0;
+    let headCursor = { x: lineX(lines[0]), y: headY, font: HEAD_FONT };
+    const headChars = lines.join('').length;
+    const typedHeadChars = clamp(remaining, 0, headChars);
+    lines.forEach((line, i) => {
+      const y = headY + i * lineH;
+      const x = lineX(line);
+      const typed = line.slice(0, Math.max(0, remaining));
+      if (typed) this.drawOutlined(typed, x, y);
+      const typedWidth = this.ctx.measureText(typed).width;
+      widest = Math.max(widest, this.ctx.measureText(line).width);
+      typedWidest = Math.max(typedWidest, typedWidth);
+      if (remaining >= 0 && remaining < line.length) cursor = { x: x + typedWidth, y, font: HEAD_FONT };
+      if (typed) headCursor = { x: x + typedWidth, y, font: HEAD_FONT };
+      remaining -= line.length;
+    });
+    const lastLineY = headY + (lines.length - 1) * lineH;
+    const buttonY = lastLineY + headToButtons;
+
+    // Divider, centred in the gap between the lowest descender and the button tops. Full screen:
+    // grows with the typed headline and covers the cursor cell after it. Compact: grows from the
+    // centre to the widest line.
     const cell = this.ctx.measureText('M').width;
-    const textBottom = headY + this.ctx.measureText(HEADLINE).actualBoundingBoxDescent;
+    const textBottom = lastLineY + this.ctx.measureText(lines[lines.length - 1]).actualBoundingBoxDescent;
     const dividerY = Math.round((textBottom + buttonY - paddingY / 2) / 2);
+    const dividerW = this.compact ? widest * (typedHeadChars / headChars) : typedWidest + cell;
+    const dividerX = this.compact ? (this.W - dividerW) / 2 : MARGIN_X;
     this.ctx.save();
     this.ctx.shadowColor = 'transparent';
     this.ctx.fillStyle = 'rgba(255, 255, 255, 0.6)';
-    this.ctx.fillRect(welcomeX, dividerY - 1, typedWidth + cell, 2);
+    this.ctx.fillRect(dividerX, dividerY - 1, dividerW, 2);
     this.ctx.restore();
 
-    const btnFont = "bold 40px 'Courier New', Courier, monospace";
     this.ctx.font = btnFont;
-    const buttonX = 75;
-    const btnHeight = 50;
 
     for (let i = 0; i < buttons.length && remaining > 0; i++) {
       const buttonText = buttons[i].text.slice(0, remaining);
       const typingThis = remaining < buttons[i].text.length;
       remaining -= buttons[i].text.length;
       const hoverProgress = hovers[i];
+      const buttonX = this.compact ? (this.W - this.ctx.measureText(buttons[i].text).width) / 2 : MARGIN_X + 15;
 
       // Calculate button dimensions with padding
-      const paddingX = 16;
       const btnWidth = this.ctx.measureText(buttonText).width + paddingX * 2;
-      const currentButtonY = buttonY + i * (btnHeight + 20);
+      const currentButtonY = buttonY + i * (btnHeight + btnGap);
       const btnX = buttonX - paddingX;
       const btnY = currentButtonY - paddingY / 2;
       this.buttonRects[i] = { x: btnX, y: btnY, w: btnWidth, h: btnHeight };
@@ -286,12 +328,13 @@ export class UI {
       this.drawCursor(cursor.x, cursor.y);
     }
 
-    // Credit text in bottom-right corner, fading in
+    // Credit text in the bottom-right corner (compact: bottom centre), fading in
     this.textLevel = creditAlpha * creditAlpha * (3 - 2 * creditAlpha); // smoothstep ease
     this.setOutlinedText("bold 45px 'Courier New', Courier, monospace");
     const creditText = 'syl.os v1.0';
-    const creditX = W - this.ctx.measureText(creditText).width - 60;
-    this.drawOutlined(creditText, creditX, H - 85, 0);
+    const creditWidth = this.ctx.measureText(creditText).width;
+    const creditX = this.compact ? (this.W - creditWidth) / 2 : this.W - creditWidth - MARGIN_X;
+    this.drawOutlined(creditText, creditX, this.H - 85, 0);
     this.textLevel = 1;
   }
 }
