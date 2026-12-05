@@ -5,14 +5,13 @@ import { UI } from './UI';
 import { setupEventHandlers } from '../events';
 import { sound } from '../sound';
 
-// The screen keeps the same proportions on every display: a black margin around it (room for
-// the mouse tilt), and a maximum size so big monitors show it about as large as a laptop does.
+// The screen fills the window at 16:9 with the same black margin on every display (room for
+// the mouse tilt).
 const MARGIN = 0.04; // of the smaller viewport side, on every edge
-const MAX_WIDTH = 1728; // CSS px, a 16" MacBook Pro's full width
 
 const calculateDimensions = () => {
   const margin = Math.min(window.innerWidth, window.innerHeight) * MARGIN * 2;
-  const availWidth = Math.min(window.innerWidth - margin, MAX_WIDTH);
+  const availWidth = window.innerWidth - margin;
   const availHeight = window.innerHeight - margin;
   const width = Math.min(availWidth, (availHeight * 16) / 9);
   return { width, height: (width * 9) / 16 };
