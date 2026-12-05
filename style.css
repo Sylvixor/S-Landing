@@ -24,6 +24,13 @@ body {
   cursor: pointer;
 }
 
+/* No sound toggle in the compact (phone) layout; same cutoff as COMPACT_WIDTH in Scene.tsx */
+@media (max-width: 767.98px) {
+  .sound-toggle {
+    display: none;
+  }
+}
+
 .sound-toggle:hover,
 .sound-toggle:focus-visible {
   color: white;

@@ -282,8 +282,16 @@ export class UI {
       // Calculate button dimensions with padding
       const btnWidth = this.ctx.measureText(buttonText).width + paddingX * 2;
       const currentButtonY = buttonY + i * (btnHeight + btnGap);
+      // Center the label on its actual glyphs (fonts differ per platform), using the full label so
+      // it doesn't move while typing. With textBaseline 'top', 'M' ends at the baseline.
+      this.ctx.textBaseline = 'alphabetic';
+      const ink = this.ctx.measureText(buttons[i].text);
+      this.ctx.textBaseline = 'top';
+      const baselineFromTop = this.ctx.measureText('M').actualBoundingBoxDescent;
+      const inkHeight = ink.actualBoundingBoxAscent + ink.actualBoundingBoxDescent;
       const btnX = buttonX - paddingX;
       const btnY = currentButtonY - paddingY / 2;
+      const labelY = btnY + (btnHeight - inkHeight) / 2 + ink.actualBoundingBoxAscent - baselineFromTop;
       this.buttonRects[i] = { x: btnX, y: btnY, w: btnWidth, h: btnHeight };
 
       this.ctx.save();
@@ -296,7 +304,7 @@ export class UI {
 
       // Draw button border
       this.ctx.strokeStyle = 'rgba(255, 255, 255, 0.6)';
-      this.ctx.lineWidth = 1;
+      this.ctx.lineWidth = 1.5; // about the weight the border had before the canvas matched the render size
       this.ctx.stroke();
 
       // Not hovered: shadow and stroke for visibility. Hovered: clean, no shadow.
@@ -314,11 +322,11 @@ export class UI {
       // Animate text color from white to black on hover
       const c = 255 - 255 * hoverProgress;
       this.ctx.fillStyle = `rgb(${c}, ${c}, ${c})`;
-      if (hoverProgress < 0.1) this.ctx.strokeText(buttonText, buttonX, currentButtonY);
-      this.ctx.fillText(buttonText, buttonX, currentButtonY);
+      if (hoverProgress < 0.1) this.ctx.strokeText(buttonText, buttonX, labelY);
+      this.ctx.fillText(buttonText, buttonX, labelY);
       this.ctx.restore();
 
-      if (typingThis) cursor = { x: buttonX + this.ctx.measureText(buttonText).width, y: currentButtonY, font: btnFont };
+      if (typingThis) cursor = { x: buttonX + this.ctx.measureText(buttonText).width, y: labelY, font: btnFont };
     }
 
     // Typing done: cursor blinks after the headline

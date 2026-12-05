@@ -36,10 +36,13 @@ export const crtPostGLSL = `
     float sy = max(smoothstep(0.35, 1.0, power), 0.006);
     float inside = step(c.x, sx) * step(c.y, sy);
     float opening = 1.0 - smoothstep(0.35, 1.0, power);
-    col = col * inside + inside * opening * vec3(2.2, 2.4, 2.6);
+    // Light only where the beam is (the thin line, then the two edges sweeping open); the opened
+    // area gets a faint phosphor wash, never a full-screen white flash in a dark room.
+    float edge = exp(-pow((sy - c.y) * 80.0, 2.0));
+    col = col * inside + inside * opening * vec3(0.75, 0.85, 1.0) * (0.1 + 0.9 * edge);
     // Soft phosphor halo around the opening line
     float halo = exp(-pow(max(c.y - sy, 0.0) * 18.0, 2.0)) * smoothstep(sx + 0.05, sx - 0.05, c.x);
-    col += (1.0 - inside) * halo * opening * vec3(0.35, 0.45, 0.6) * step(0.001, power);
+    col += (1.0 - inside) * halo * opening * vec3(0.2, 0.25, 0.35) * step(0.001, power);
 
     return col;
   }
